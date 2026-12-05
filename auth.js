@@ -1,4 +1,4 @@
-const DEFAULT_ADMIN_PASSCODE = "YANZADMIN2026";
+const DEFAULT_ADMIN_PASSCODE = "YANZADMIN";
 const AUTH_KEYS = {
     session: "yanzdl_session_v1",
     users: "yanzdl_registered_users_v1",

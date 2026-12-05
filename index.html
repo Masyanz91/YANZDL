@@ -28,7 +28,61 @@
 
 <header>
     <div class="logo">Yanz<span>DL</span></div>
-    <nav>
+    <nav class="cornerNav">
+        <div class="cornerAuthWrap" id="cornerAuthWrap">
+            <button type="button" id="cornerAuthBtn" class="cornerAuthBtn" onclick="toggleCornerAuthMenu(event)" aria-expanded="false">
+                🔐 Login / Register
+            </button>
+
+            <!-- Popover Login & Register di Pojok Web -->
+            <div class="cornerAuthPopover" id="cornerAuthPopover" role="dialog" aria-label="Menu Login dan Register">
+                <div id="cornerLoggedOutView">
+                    <div class="authTabs">
+                        <button type="button" class="authTab active" id="tabLoginBtn" onclick="switchAuthTab('login')">Login</button>
+                        <button type="button" class="authTab" id="tabRegisterBtn" onclick="switchAuthTab('register')">Register</button>
+                    </div>
+
+                    <form id="cornerLoginForm" class="cornerForm" onsubmit="handleCornerLogin(event)">
+                        <label for="loginUsername" class="cornerLabel">Username</label>
+                        <input id="loginUsername" type="text" class="cornerInput" placeholder="Masukkan username" maxlength="24" required>
+
+                        <label for="loginPassword" class="cornerLabel">Sandi</label>
+                        <input id="loginPassword" type="password" class="cornerInput" placeholder="Sandi akun (atau kode admin)" maxlength="40" required>
+
+                        <button type="submit" class="cornerSubmitBtn">Masuk Sekarang</button>
+                    </form>
+
+                    <form id="cornerRegisterForm" class="cornerForm" style="display:none;" onsubmit="handleCornerRegister(event)">
+                        <label for="regUsername" class="cornerLabel">Username Baru</label>
+                        <input id="regUsername" type="text" class="cornerInput" placeholder="Contoh: yanz_member" maxlength="24" required>
+
+                        <label for="regPassword" class="cornerLabel">Buat Sandi</label>
+                        <input id="regPassword" type="password" class="cornerInput" placeholder="Minimal 4 karakter" maxlength="40" required>
+
+                        <label for="regTier" class="cornerLabel">Pilih Paket</label>
+                        <select id="regTier" class="cornerInput">
+                            <option value="member">Member (Kuota Harian)</option>
+                            <option value="vip">VIP Unlimited (∞)</option>
+                        </select>
+
+                        <button type="submit" class="cornerSubmitBtn register">Daftar Akun</button>
+                    </form>
+                </div>
+
+                <div id="cornerLoggedInView" style="display:none;">
+                    <div class="cornerSessionCard">
+                        <div class="cornerSessionUser" id="cornerSessionUser">@user</div>
+                        <div class="cornerSessionMeta" id="cornerSessionMeta">Paket: Member</div>
+                    </div>
+                    <div class="cornerSessionActions">
+                        <button type="button" id="cornerAdminBtn" class="cornerAdminBtn" style="display:none;" onclick="openAdminFromCorner()">🛡️ Panel Admin</button>
+                        <button type="button" class="cornerSwitchBtn" onclick="switchToLoginForm()">Ganti Akun</button>
+                        <button type="button" class="cornerLogoutBtn" onclick="logoutAccount()">Keluar</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <button type="button" onclick="showAbout()">Tentang</button>
     </nav>
 </header>
@@ -40,6 +94,15 @@
 </section>
 
 <section class="downloader">
+    <!-- Bar Status Akun & Kuota Server -->
+    <div class="quotaBar" id="quotaBar" aria-label="Status Akun dan Batas Server">
+        <div class="quotaInfo">
+            <span class="quotaUser" id="quotaUserLabel">Akun: Tamu</span>
+            <span class="quotaRemain" id="quotaRemainLabel">Sisa kuota: 15/15 hari ini</span>
+        </div>
+        <div class="quotaGuard" id="quotaGuardLabel">Guard: Aktif (Jeda 4d • Maks 15 foto)</div>
+    </div>
+
     <div class="inputBox">
         <div class="inputFieldWrap">
             <input id="urlInput" type="url" placeholder="Tempel link TikTok di sini..." autocomplete="off" oninput="syncClearButton()">
@@ -117,7 +180,7 @@
             <input
                 id="apkDownloadUrl"
                 type="url"
-                value="https://www.mediafire.com/file/t3r07mthxbqihfh/Yanzdl_v1.0.3_1795880591762.apk/file"
+                value="https://example.com/yanzdl-latest.apk"
                 aria-label="Tautan file APK YanzDL"
                 readonly
             >
@@ -149,10 +212,52 @@
 
 <footer>© 2026 YanzDL — TikTok Media Downloader</footer>
 
+<!-- Modal Panel Admin -->
+<div class="modal" id="adminModal">
+    <div class="modalBox adminModalBox">
+        <h2>🛡️ Panel Kontrol Admin</h2>
+        <p class="adminSubtitle">Atur batas kuota/server dan blokir (ban) akun yang melakukan spam.</p>
+
+        <form id="adminLimitsForm" onsubmit="saveAdminLimits(event)" class="adminFormGrid">
+            <div>
+                <label for="cfgGuestQuota" class="accountLabel">Kuota Tamu / Hari</label>
+                <input id="cfgGuestQuota" type="number" min="1" max="500" class="accountInput" required>
+            </div>
+            <div>
+                <label for="cfgMemberQuota" class="accountLabel">Kuota Member / Hari</label>
+                <input id="cfgMemberQuota" type="number" min="1" max="1000" class="accountInput" required>
+            </div>
+            <div>
+                <label for="cfgCooldownSec" class="accountLabel">Jeda Cooldown (Detik)</label>
+                <input id="cfgCooldownSec" type="number" min="1" max="60" class="accountInput" required>
+            </div>
+            <div>
+                <label for="cfgMaxPhotos" class="accountLabel">Maks Foto Massal</label>
+                <input id="cfgMaxPhotos" type="number" min="1" max="50" class="accountInput" required>
+            </div>
+            <div class="adminFullRow">
+                <button type="submit" class="accountSaveBtn">Simpan Batasan Server</button>
+            </div>
+        </form>
+
+        <div class="banSection">
+            <h3>🚫 Ban Akun Spam</h3>
+            <form id="banAccountForm" onsubmit="handleBanAccount(event)" class="banForm">
+                <input id="banUsernameInput" type="text" class="accountInput" placeholder="Username (tanpa @)" maxlength="24" required>
+                <input id="banReasonInput" type="text" class="accountInput" placeholder="Alasan ban (opsional: spam)" maxlength="80">
+                <button type="submit" class="banBtn">Ban Akun</button>
+            </form>
+            <div class="bannedList" id="bannedListContainer"></div>
+        </div>
+
+        <button class="close" type="button" onclick="closeAdminModal()">Tutup Panel Admin</button>
+    </div>
+</div>
+
 <div class="modal" id="modal">
     <div class="modalBox">
         <h2>Tentang YanzDL</h2>
-        <p>YanzDL adalah aplikasi web personal dan APK untuk mengunduh video, foto, dan musik MP3 TikTok secara mudah.</p>
+        <p>YanzDL adalah aplikasi web personal dan APK untuk mengunduh video, foto, dan musik MP3 TikTok dengan sistem login/register di pojok web, paket VIP Unlimited, serta kontrol admin.</p>
         <button class="close" type="button" onclick="closeAbout()">Tutup</button>
     </div>
 </div>

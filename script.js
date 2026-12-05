@@ -79,11 +79,537 @@ function startCodeTypingSplash(totalDurationMs = 5000) {
 document.addEventListener("DOMContentLoaded", () => {
     startCodeTypingSplash(5000);
     setTimeout(finishVaultSplashNow, 6200);
+    renderAccountAndQuotaUI();
 });
 
 window.addEventListener("load", () => {
     setTimeout(finishVaultSplashNow, 5200);
 });
+
+// --- KONFIGURASI AKUN, LOGIN/REGISTER POJOK WEB, VIP UNLIMITED, ADMIN & BATASAN SERVER ---
+const ADMIN_PASSCODE = "YANZADMIN2026";
+
+const DEFAULT_SERVER_CONFIG = {
+    guestQuota: 15,
+    memberQuota: 40,
+    vipUnlimited: true,
+    cooldownMs: 4000,
+    vipCooldownMs: 2000,
+    maxBatchPhotos: 15
+};
+
+const STORAGE_KEYS = {
+    session: "yanzdl_session_v1",
+    users: "yanzdl_registered_users_v1",
+    quota: "yanzdl_quota_v2",
+    config: "yanzdl_server_config_v1",
+    banned: "yanzdl_banned_users_v1"
+};
+
+const sessionMediaCache = new Map();
+let lastCheckTimestamp = 0;
+
+function getTodayKey() {
+    return new Date().toISOString().slice(0, 10);
+}
+
+function sanitizeUsername(raw) {
+    return String(raw || "").trim().replace(/^@+/, "").replace(/[^a-zA-Z0-9._-]/g, "").slice(0, 24);
+}
+
+function getRegisteredUsers() {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEYS.users);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
+function saveRegisteredUsers(users) {
+    try {
+        localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(users));
+    } catch {
+        // Abaikan error storage
+    }
+}
+
+function getServerConfig() {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEYS.config);
+        if (!raw) return { ...DEFAULT_SERVER_CONFIG };
+        const parsed = JSON.parse(raw);
+        return {
+            guestQuota: Math.max(1, Number(parsed.guestQuota) || DEFAULT_SERVER_CONFIG.guestQuota),
+            memberQuota: Math.max(1, Number(parsed.memberQuota) || DEFAULT_SERVER_CONFIG.memberQuota),
+            vipUnlimited: true,
+            cooldownMs: Math.max(1000, (Number(parsed.cooldownSec) || Math.round(DEFAULT_SERVER_CONFIG.cooldownMs / 1000)) * 1000),
+            vipCooldownMs: DEFAULT_SERVER_CONFIG.vipCooldownMs,
+            maxBatchPhotos: Math.max(1, Math.min(50, Number(parsed.maxBatchPhotos) || DEFAULT_SERVER_CONFIG.maxBatchPhotos))
+        };
+    } catch {
+        return { ...DEFAULT_SERVER_CONFIG };
+    }
+}
+
+function saveServerConfig(cfg) {
+    try {
+        localStorage.setItem(STORAGE_KEYS.config, JSON.stringify({
+            guestQuota: cfg.guestQuota,
+            memberQuota: cfg.memberQuota,
+            cooldownSec: Math.round(cfg.cooldownMs / 1000),
+            maxBatchPhotos: cfg.maxBatchPhotos
+        }));
+    } catch {
+        // Abaikan error storage
+    }
+}
+
+function getBannedUsers() {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEYS.banned);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
+function saveBannedUsers(list) {
+    try {
+        localStorage.setItem(STORAGE_KEYS.banned, JSON.stringify(list));
+    } catch {
+        // Abaikan error storage
+    }
+}
+
+function findBanEntry(username) {
+    const clean = String(username || "").trim().toLowerCase();
+    if (!clean) return null;
+    return getBannedUsers().find(item => String(item.username || "").toLowerCase() === clean) || null;
+}
+
+function getAccountState() {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEYS.session);
+        if (!raw) return { username: "", tier: "guest" };
+        const parsed = JSON.parse(raw);
+        const tier = ["member", "vip", "admin"].includes(parsed.tier) ? parsed.tier : "guest";
+        const username = sanitizeUsername(parsed.username || "");
+        if (!username) return { username: "", tier: "guest" };
+        return { username, tier };
+    } catch {
+        return { username: "", tier: "guest" };
+    }
+}
+
+function saveAccountState(account) {
+    try {
+        localStorage.setItem(STORAGE_KEYS.session, JSON.stringify(account));
+    } catch {
+        // Abaikan error storage
+    }
+}
+
+function getQuotaState() {
+    const today = getTodayKey();
+    try {
+        const raw = localStorage.getItem(STORAGE_KEYS.quota);
+        if (!raw) return { date: today, used: 0 };
+        const parsed = JSON.parse(raw);
+        if (parsed.date !== today) {
+            return { date: today, used: 0 };
+        }
+        return { date: today, used: Number(parsed.used) || 0 };
+    } catch {
+        return { date: today, used: 0 };
+    }
+}
+
+function saveQuotaState(quota) {
+    try {
+        localStorage.setItem(STORAGE_KEYS.quota, JSON.stringify(quota));
+    } catch {
+        // Abaikan error storage
+    }
+}
+
+function isUnlimitedTier(tier) {
+    return tier === "vip" || tier === "admin";
+}
+
+function getDailyLimit() {
+    const acc = getAccountState();
+    const cfg = getServerConfig();
+    if (acc.tier === "vip" || acc.tier === "admin") return Infinity;
+    if (acc.tier === "member") return cfg.memberQuota;
+    return cfg.guestQuota;
+}
+
+function getActiveCooldownMs() {
+    const acc = getAccountState();
+    const cfg = getServerConfig();
+    return isUnlimitedTier(acc.tier) ? cfg.vipCooldownMs : cfg.cooldownMs;
+}
+
+function consumeQuotaUnit() {
+    const acc = getAccountState();
+    if (isUnlimitedTier(acc.tier)) return;
+    const quota = getQuotaState();
+    quota.used += 1;
+    saveQuotaState(quota);
+    renderAccountAndQuotaUI();
+}
+
+function renderAccountAndQuotaUI() {
+    const acc = getAccountState();
+    const quota = getQuotaState();
+    const cfg = getServerConfig();
+    const limit = getDailyLimit();
+    const cooldownSec = Math.round(getActiveCooldownMs() / 1000);
+    const banEntry = acc.username ? findBanEntry(acc.username) : null;
+
+    const cornerBtn = document.getElementById("cornerAuthBtn");
+    const loggedOutView = document.getElementById("cornerLoggedOutView");
+    const loggedInView = document.getElementById("cornerLoggedInView");
+    const sessionUserEl = document.getElementById("cornerSessionUser");
+    const sessionMetaEl = document.getElementById("cornerSessionMeta");
+    const cornerAdminBtn = document.getElementById("cornerAdminBtn");
+
+    const userLabel = document.getElementById("quotaUserLabel");
+    const remainLabel = document.getElementById("quotaRemainLabel");
+    const guardLabel = document.getElementById("quotaGuardLabel");
+
+    const tierLabelMap = {
+        guest: "Tamu",
+        member: "Member",
+        vip: "VIP Unlimited",
+        admin: "Admin"
+    };
+    const tierBadge = tierLabelMap[acc.tier] || "Tamu";
+
+    if (cornerBtn) {
+        if (acc.username) {
+            cornerBtn.textContent = `👤 @${acc.username}`;
+            cornerBtn.classList.add("active-user");
+        } else {
+            cornerBtn.textContent = "🔐 Login / Register";
+            cornerBtn.classList.remove("active-user");
+        }
+    }
+
+    if (loggedOutView && loggedInView) {
+        if (acc.username) {
+            loggedOutView.style.display = "none";
+            loggedInView.style.display = "block";
+            if (sessionUserEl) sessionUserEl.textContent = `@${acc.username}`;
+            if (sessionMetaEl) {
+                sessionMetaEl.textContent = banEntry
+                    ? `Status: TERBANNED (${banEntry.reason || "Spam"})`
+                    : `Paket: ${tierBadge} • ${limit === Infinity ? "Unlimited (∞)" : `${Math.max(0, limit - quota.used)}/${limit} kuota`}`;
+            }
+            if (cornerAdminBtn) {
+                cornerAdminBtn.style.display = acc.tier === "admin" ? "block" : "none";
+            }
+        } else {
+            loggedOutView.style.display = "block";
+            loggedInView.style.display = "none";
+        }
+    }
+
+    if (userLabel) {
+        userLabel.textContent = `Akun: ${acc.username ? `@${acc.username} (${tierBadge})` : "Tamu"}`;
+    }
+    if (remainLabel) {
+        if (banEntry) {
+            remainLabel.textContent = "Status: TERBANNED";
+        } else if (limit === Infinity) {
+            remainLabel.textContent = "Kuota: Unlimited (∞)";
+        } else {
+            const remaining = Math.max(0, limit - quota.used);
+            remainLabel.textContent = `Sisa kuota: ${remaining}/${limit} hari ini`;
+        }
+    }
+    if (guardLabel) {
+        guardLabel.textContent = `Guard: Aktif (Jeda ${cooldownSec}d • Maks ${cfg.maxBatchPhotos} foto)`;
+    }
+}
+
+function toggleCornerAuthMenu(event) {
+    if (event) event.stopPropagation();
+    const popover = document.getElementById("cornerAuthPopover");
+    const btn = document.getElementById("cornerAuthBtn");
+    if (!popover) return;
+    const willOpen = !popover.classList.contains("open");
+    popover.classList.toggle("open", willOpen);
+    if (btn) btn.setAttribute("aria-expanded", String(willOpen));
+}
+
+function closeCornerAuthMenu() {
+    const popover = document.getElementById("cornerAuthPopover");
+    const btn = document.getElementById("cornerAuthBtn");
+    if (popover) popover.classList.remove("open");
+    if (btn) btn.setAttribute("aria-expanded", "false");
+}
+
+function switchAuthTab(mode) {
+    const tabLogin = document.getElementById("tabLoginBtn");
+    const tabReg = document.getElementById("tabRegisterBtn");
+    const loginForm = document.getElementById("cornerLoginForm");
+    const regForm = document.getElementById("cornerRegisterForm");
+    const isReg = mode === "register";
+
+    if (tabLogin) tabLogin.classList.toggle("active", !isReg);
+    if (tabReg) tabReg.classList.toggle("active", isReg);
+    if (loginForm) loginForm.style.display = isReg ? "none" : "flex";
+    if (regForm) regForm.style.display = isReg ? "flex" : "none";
+}
+
+function switchToLoginForm() {
+    const loggedOutView = document.getElementById("cornerLoggedOutView");
+    const loggedInView = document.getElementById("cornerLoggedInView");
+    if (loggedOutView) loggedOutView.style.display = "block";
+    if (loggedInView) loggedInView.style.display = "none";
+    switchAuthTab("login");
+}
+
+function handleCornerRegister(event) {
+    event.preventDefault();
+    const userEl = document.getElementById("regUsername");
+    const passEl = document.getElementById("regPassword");
+    const tierEl = document.getElementById("regTier");
+    if (!userEl || !passEl || !tierEl) return;
+
+    const username = sanitizeUsername(userEl.value);
+    const password = passEl.value.trim();
+    const tier = tierEl.value === "vip" ? "vip" : "member";
+
+    if (username.length < 2) {
+        showToast("Username minimal 2 karakter", "progress");
+        return;
+    }
+    if (password.length < 4) {
+        showToast("Sandi minimal 4 karakter", "progress");
+        return;
+    }
+
+    const users = getRegisteredUsers();
+    const exists = users.some(u => String(u.username || "").toLowerCase() === username.toLowerCase());
+    if (exists) {
+        showToast("Username sudah terdaftar, silakan Login", "progress");
+        switchAuthTab("login");
+        const loginUserEl = document.getElementById("loginUsername");
+        if (loginUserEl) loginUserEl.value = username;
+        return;
+    }
+
+    users.push({
+        username,
+        password,
+        tier,
+        createdAt: new Date().toISOString()
+    });
+    saveRegisteredUsers(users);
+    saveAccountState({ username, tier });
+
+    userEl.value = "";
+    passEl.value = "";
+    renderAccountAndQuotaUI();
+    closeCornerAuthMenu();
+
+    const banEntry = findBanEntry(username);
+    if (banEntry) {
+        showError(`Akun @${username} terdaftar namun terkena ban: ${banEntry.reason || "Spam"}.`);
+        return;
+    }
+    clearError();
+    showToast(tier === "vip" ? `Akun VIP Unlimited @${username} aktif` : `Akun @${username} terdaftar & masuk`, "success");
+}
+
+function handleCornerLogin(event) {
+    event.preventDefault();
+    const userEl = document.getElementById("loginUsername");
+    const passEl = document.getElementById("loginPassword");
+    if (!userEl || !passEl) return;
+
+    const username = sanitizeUsername(userEl.value);
+    const password = passEl.value.trim();
+
+    if (username.length < 2 || !password) {
+        showToast("Lengkapi username dan sandi", "progress");
+        return;
+    }
+
+    // Cek login Admin dengan kode akses admin
+    if (password === ADMIN_PASSCODE) {
+        saveAccountState({ username, tier: "admin" });
+        passEl.value = "";
+        renderAccountAndQuotaUI();
+        closeCornerAuthMenu();
+        clearError();
+        showToast(`Masuk sebagai Admin (@${username})`, "success");
+        return;
+    }
+
+    const users = getRegisteredUsers();
+    const matched = users.find(
+        u => String(u.username || "").toLowerCase() === username.toLowerCase() && u.password === password
+    );
+
+    if (!matched) {
+        showToast("Username atau sandi tidak cocok", "progress");
+        return;
+    }
+
+    const tier = matched.tier === "vip" ? "vip" : "member";
+    saveAccountState({ username: matched.username, tier });
+    passEl.value = "";
+    renderAccountAndQuotaUI();
+    closeCornerAuthMenu();
+
+    const banEntry = findBanEntry(matched.username);
+    if (banEntry) {
+        showError(`Akun @${matched.username} sedang diblokir (ban) oleh admin: ${banEntry.reason || "Spam"}.`);
+        showToast(`Akun @${matched.username} terbanned`, "progress");
+        return;
+    }
+
+    clearError();
+    showToast(tier === "vip" ? `Masuk VIP Unlimited (@${matched.username})` : `Selamat datang, @${matched.username}`, "success");
+}
+
+function logoutAccount() {
+    saveAccountState({ username: "", tier: "guest" });
+    renderAccountAndQuotaUI();
+    closeCornerAuthMenu();
+    showToast("Keluar ke mode Tamu", "progress");
+}
+
+function openAdminFromCorner() {
+    closeCornerAuthMenu();
+    openAdminModal();
+}
+
+// --- FUNGSI PANEL ADMIN (BATASAN & BAN AKUN) ---
+function openAdminModal() {
+    const acc = getAccountState();
+    if (acc.tier !== "admin") {
+        showError("Akses ditolak. Login sebagai Admin terlebih dahulu.");
+        return;
+    }
+
+    const cfg = getServerConfig();
+    const guestEl = document.getElementById("cfgGuestQuota");
+    const memberEl = document.getElementById("cfgMemberQuota");
+    const coolEl = document.getElementById("cfgCooldownSec");
+    const maxPhotoEl = document.getElementById("cfgMaxPhotos");
+
+    if (guestEl) guestEl.value = cfg.guestQuota;
+    if (memberEl) memberEl.value = cfg.memberQuota;
+    if (coolEl) coolEl.value = Math.round(cfg.cooldownMs / 1000);
+    if (maxPhotoEl) maxPhotoEl.value = cfg.maxBatchPhotos;
+
+    renderBannedUsersList();
+    const modal = document.getElementById("adminModal");
+    if (modal) modal.classList.add("show");
+}
+
+function closeAdminModal() {
+    const modal = document.getElementById("adminModal");
+    if (modal) modal.classList.remove("show");
+}
+
+function saveAdminLimits(event) {
+    event.preventDefault();
+    const acc = getAccountState();
+    if (acc.tier !== "admin") return;
+
+    const guestQuota = Math.max(1, Math.min(500, Number(document.getElementById("cfgGuestQuota")?.value) || DEFAULT_SERVER_CONFIG.guestQuota));
+    const memberQuota = Math.max(1, Math.min(1000, Number(document.getElementById("cfgMemberQuota")?.value) || DEFAULT_SERVER_CONFIG.memberQuota));
+    const cooldownSec = Math.max(1, Math.min(60, Number(document.getElementById("cfgCooldownSec")?.value) || 4));
+    const maxBatchPhotos = Math.max(1, Math.min(50, Number(document.getElementById("cfgMaxPhotos")?.value) || DEFAULT_SERVER_CONFIG.maxBatchPhotos));
+
+    saveServerConfig({
+        guestQuota,
+        memberQuota,
+        cooldownMs: cooldownSec * 1000,
+        maxBatchPhotos
+    });
+
+    renderAccountAndQuotaUI();
+    showToast("Batasan server diperbarui", "success");
+}
+
+function renderBannedUsersList() {
+    const container = document.getElementById("bannedListContainer");
+    if (!container) return;
+
+    const banned = getBannedUsers();
+    if (banned.length === 0) {
+        container.innerHTML = `<div class="bannedItem"><span style="color:#94a3b8;">Belum ada akun yang di-ban.</span></div>`;
+        return;
+    }
+
+    container.innerHTML = banned.map(item => `
+        <div class="bannedItem">
+            <div class="bannedMeta">
+                <strong>@${escapeHTML(item.username)}</strong>
+                <span>${escapeHTML(item.reason || "Spam / Penyalahgunaan")}</span>
+            </div>
+            <button type="button" class="unbanBtn" onclick="unbanAccount('${escapeAttribute(item.username)}')">Unban</button>
+        </div>
+    `).join("");
+}
+
+function handleBanAccount(event) {
+    event.preventDefault();
+    const acc = getAccountState();
+    if (acc.tier !== "admin") return;
+
+    const userInput = document.getElementById("banUsernameInput");
+    const reasonInput = document.getElementById("banReasonInput");
+    if (!userInput) return;
+
+    const cleaned = sanitizeUsername(userInput.value);
+    if (cleaned.length < 2) {
+        showToast("Masukkan username valid untuk di-ban", "progress");
+        return;
+    }
+
+    if (acc.username && cleaned.toLowerCase() === acc.username.toLowerCase()) {
+        showToast("Tidak bisa mem-ban akun Admin yang sedang aktif", "progress");
+        return;
+    }
+
+    const reason = reasonInput ? reasonInput.value.trim().slice(0, 80) : "";
+    const list = getBannedUsers().filter(item => String(item.username || "").toLowerCase() !== cleaned.toLowerCase());
+    list.unshift({
+        username: cleaned,
+        reason: reason || "Spam permintaan",
+        bannedAt: new Date().toISOString()
+    });
+
+    saveBannedUsers(list);
+    userInput.value = "";
+    if (reasonInput) reasonInput.value = "";
+    renderBannedUsersList();
+    renderAccountAndQuotaUI();
+    showToast(`Akun @${cleaned} berhasil di-ban`, "success");
+}
+
+function unbanAccount(username) {
+    const acc = getAccountState();
+    if (acc.tier !== "admin") return;
+
+    const list = getBannedUsers().filter(item => String(item.username || "").toLowerCase() !== String(username || "").toLowerCase());
+    saveBannedUsers(list);
+    renderBannedUsersList();
+    renderAccountAndQuotaUI();
+    showToast(`Ban @${username} dicabut`, "success");
+}
 
 const TIKTOK_API_ENDPOINTS = [
     {
@@ -262,7 +788,7 @@ function normalizeTikTokPayload(payload) {
     return null;
 }
 
-async function fetchJsonWithTimeout(endpointUrl, timeoutMs = 9000) {
+async function fetchJsonWithTimeout(endpointUrl, timeoutMs = 8000) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -289,6 +815,11 @@ async function fetchJsonWithTimeout(endpointUrl, timeoutMs = 9000) {
 }
 
 async function fetchTikTokMediaWithFallback(url, statusEl) {
+    if (sessionMediaCache.has(url)) {
+        if (statusEl) statusEl.textContent = "Memuat dari cache sesi (hemat server)...";
+        return { info: sessionMediaCache.get(url), sourceName: "Cache Sesi" };
+    }
+
     let lastError = null;
     let sawUnavailableMedia = false;
 
@@ -301,10 +832,11 @@ async function fetchTikTokMediaWithFallback(url, statusEl) {
         }
 
         try {
-            const rawData = await fetchJsonWithTimeout(endpoint.buildUrl(url), 9000);
+            const rawData = await fetchJsonWithTimeout(endpoint.buildUrl(url), 8000);
             const normalized = normalizeTikTokPayload(rawData);
 
             if (normalized) {
+                sessionMediaCache.set(url, normalized);
                 return { info: normalized, sourceName: endpoint.name };
             }
 
@@ -409,6 +941,17 @@ async function processURL() {
     const result = document.getElementById("result");
     if (!input || !checkBtn || !loading || !result) return;
 
+    if (checkBtn.disabled) return;
+
+    const acc = getAccountState();
+    if (acc.username && acc.tier !== "admin") {
+        const banEntry = findBanEntry(acc.username);
+        if (banEntry) {
+            showError(`Akses diblokir (BANNED): akun @${acc.username} terkena ban karena ${banEntry.reason || "spam"}.`);
+            return;
+        }
+    }
+
     const url = input.value.trim();
 
     clearError();
@@ -435,12 +978,33 @@ async function processURL() {
         return;
     }
 
+    const quota = getQuotaState();
+    const dailyLimit = getDailyLimit();
+    if (!sessionMediaCache.has(url) && dailyLimit !== Infinity && quota.used >= dailyLimit) {
+        showError(`Kuota cek harian Anda (${dailyLimit}x/hari) sudah habis. Register/Login VIP Unlimited atau tunggu reset besok.`);
+        return;
+    }
+
+    const cooldownMs = getActiveCooldownMs();
+    const now = Date.now();
+    const elapsed = now - lastCheckTimestamp;
+    if (!sessionMediaCache.has(url) && elapsed < cooldownMs) {
+        const waitSec = Math.ceil((cooldownMs - elapsed) / 1000);
+        showError(`Terlalu cepat! Tunggu ${waitSec} detik lagi sebelum cek link baru agar server tetap stabil.`);
+        return;
+    }
+
     checkBtn.disabled = true;
+    lastCheckTimestamp = Date.now();
     if (loadingStatus) loadingStatus.textContent = "Menganalisis tautan & memindai video...";
     loading.style.display = "block";
 
     try {
+        const fromCache = sessionMediaCache.has(url);
         const { info } = await fetchTikTokMediaWithFallback(url, loadingStatus);
+        if (!fromCache) {
+            consumeQuotaUnit();
+        }
 
         loading.style.display = "none";
         if (loadingStatus) loadingStatus.textContent = "";
@@ -593,6 +1157,7 @@ async function downloadFileDirectly(fileUrl, filename, fileType, btnElement = nu
 
 async function downloadSelectedPhotos(btnElement = null) {
     clearError();
+    const cfg = getServerConfig();
     const checkboxes = document.querySelectorAll(".photo-select-cb");
     const chosen = [];
 
@@ -608,6 +1173,11 @@ async function downloadSelectedPhotos(btnElement = null) {
         return;
     }
 
+    if (chosen.length > cfg.maxBatchPhotos) {
+        showError(`Batas unduh massal sekaligus maksimal ${cfg.maxBatchPhotos} foto agar perangkat & server tetap ringan. Kurangi pilihan Anda.`);
+        return;
+    }
+
     const originalText = btnElement ? btnElement.textContent : "";
     if (btnElement) {
         btnElement.disabled = true;
@@ -619,7 +1189,7 @@ async function downloadSelectedPhotos(btnElement = null) {
         const item = chosen[i];
         await downloadFileDirectly(item.url, `${currentDownloadPrefix}_foto_${item.index + 1}.jpg`, "photo");
         if (i < chosen.length - 1) {
-            await new Promise(resolve => setTimeout(resolve, 400));
+            await new Promise(resolve => setTimeout(resolve, 450));
         }
     }
 
@@ -632,6 +1202,11 @@ async function downloadSelectedPhotos(btnElement = null) {
 
 async function downloadAllPhotos(imagesArray, basePrefix, btnElement = null) {
     if (!imagesArray || imagesArray.length === 0) return;
+    const cfg = getServerConfig();
+    if (imagesArray.length > cfg.maxBatchPhotos) {
+        showError(`Slide ini memiliki ${imagesArray.length} foto. Gunakan "Pilih Semua / Unduh Terpilih" maksimal ${cfg.maxBatchPhotos} foto per batch agar tidak membebani.`);
+        return;
+    }
     const prefix = basePrefix || "yanzdl_media";
     const originalText = btnElement ? btnElement.textContent : "";
     if (btnElement) {
@@ -706,6 +1281,8 @@ function escapeAttribute(value) {
 document.addEventListener("DOMContentLoaded", () => {
     const urlInput = document.getElementById("urlInput");
     const modal = document.getElementById("modal");
+    const adminModal = document.getElementById("adminModal");
+    const cornerPopover = document.getElementById("cornerAuthPopover");
 
     if (urlInput) {
         urlInput.addEventListener("keydown", function (event) {
@@ -715,10 +1292,27 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
+    document.addEventListener("click", function (event) {
+        if (cornerPopover && cornerPopover.classList.contains("open")) {
+            const clickedInsideCorner = event.target.closest("#cornerAuthWrap");
+            if (!clickedInsideCorner) {
+                closeCornerAuthMenu();
+            }
+        }
+    });
+
     if (modal) {
         modal.addEventListener("click", function (event) {
             if (event.target === modal) {
                 closeAbout();
+            }
+        });
+    }
+
+    if (adminModal) {
+        adminModal.addEventListener("click", function (event) {
+            if (event.target === adminModal) {
+                closeAdminModal();
             }
         });
     }

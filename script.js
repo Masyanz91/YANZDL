@@ -87,6 +87,8 @@ window.addEventListener("load", () => {
 });
 
 // --- KONFIGURASI AKUN, VIP UNLIMITED, ADMIN & BATASAN SERVER ---
+const DEFAULT_ADMIN_PASSCODE = "YANZADMIN2026";
+
 const DEFAULT_SERVER_CONFIG = {
     guestQuota: 15,
     memberQuota: 40,
@@ -98,9 +100,11 @@ const DEFAULT_SERVER_CONFIG = {
 
 const STORAGE_KEYS = {
     session: "yanzdl_session_v1",
+    users: "yanzdl_registered_users_v1",
     quota: "yanzdl_quota_v2",
     config: "yanzdl_server_config_v1",
-    banned: "yanzdl_banned_users_v1"
+    banned: "yanzdl_banned_users_v1",
+    adminPass: "yanzdl_admin_passcode_v1"
 };
 
 const sessionMediaCache = new Map();
@@ -112,6 +116,37 @@ function getTodayKey() {
 
 function sanitizeUsername(raw) {
     return String(raw || "").trim().replace(/^@+/, "").replace(/[^a-zA-Z0-9._-]/g, "").slice(0, 24);
+}
+
+function getAdminPasscode() {
+    try {
+        const saved = localStorage.getItem(STORAGE_KEYS.adminPass);
+        return saved && saved.trim() ? saved.trim() : DEFAULT_ADMIN_PASSCODE;
+    } catch {
+        return DEFAULT_ADMIN_PASSCODE;
+    }
+}
+
+function saveAdminPasscode(newPass) {
+    try {
+        localStorage.setItem(STORAGE_KEYS.adminPass, String(newPass).trim());
+    } catch {}
+}
+
+function getRegisteredUsers() {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEYS.users);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
+function saveRegisteredUsers(users) {
+    try {
+        localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(users));
+    } catch {}
 }
 
 function getServerConfig() {
@@ -294,7 +329,7 @@ function logoutAccount() {
     showToast("Keluar ke mode Tamu", "progress");
 }
 
-// --- FUNGSI PANEL ADMIN (BATASAN & BAN AKUN) ---
+// --- FUNGSI PANEL ADMIN (BATASAN, SANDI ADMIN, BAN AKUN & DAFTAR AKUN) ---
 function openAdminModal() {
     const acc = getAccountState();
     if (acc.tier !== "admin") {
@@ -307,13 +342,17 @@ function openAdminModal() {
     const memberEl = document.getElementById("cfgMemberQuota");
     const coolEl = document.getElementById("cfgCooldownSec");
     const maxPhotoEl = document.getElementById("cfgMaxPhotos");
+    const adminPassEl = document.getElementById("cfgAdminPasscode");
 
     if (guestEl) guestEl.value = cfg.guestQuota;
     if (memberEl) memberEl.value = cfg.memberQuota;
     if (coolEl) coolEl.value = Math.round(cfg.cooldownMs / 1000);
     if (maxPhotoEl) maxPhotoEl.value = cfg.maxBatchPhotos;
+    if (adminPassEl) adminPassEl.value = getAdminPasscode();
 
     renderBannedUsersList();
+    renderRegisteredUsersList();
+
     const modal = document.getElementById("adminModal");
     if (modal) modal.classList.add("show");
 }
@@ -332,6 +371,12 @@ function saveAdminLimits(event) {
     const memberQuota = Math.max(1, Math.min(1000, Number(document.getElementById("cfgMemberQuota")?.value) || DEFAULT_SERVER_CONFIG.memberQuota));
     const cooldownSec = Math.max(1, Math.min(60, Number(document.getElementById("cfgCooldownSec")?.value) || 4));
     const maxBatchPhotos = Math.max(1, Math.min(50, Number(document.getElementById("cfgMaxPhotos")?.value) || DEFAULT_SERVER_CONFIG.maxBatchPhotos));
+    const newAdminPass = String(document.getElementById("cfgAdminPasscode")?.value || "").trim();
+
+    if (newAdminPass.length < 4) {
+        showToast("Sandi admin minimal 4 karakter", "progress");
+        return;
+    }
 
     saveServerConfig({
         guestQuota,
@@ -339,9 +384,10 @@ function saveAdminLimits(event) {
         cooldownMs: cooldownSec * 1000,
         maxBatchPhotos
     });
+    saveAdminPasscode(newAdminPass);
 
     renderAccountAndQuotaUI();
-    showToast("Batasan server diperbarui", "success");
+    showToast("Pengaturan & sandi admin diperbarui", "success");
 }
 
 function renderBannedUsersList() {
@@ -410,6 +456,94 @@ function unbanAccount(username) {
     renderBannedUsersList();
     renderAccountAndQuotaUI();
     showToast(`Ban @${username} dicabut`, "success");
+}
+
+function formatJoinedDate(isoStr) {
+    if (!isoStr) return "Terdaftar";
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return "Terdaftar";
+    return d.toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" });
+}
+
+function renderRegisteredUsersList() {
+    const container = document.getElementById("registeredUsersContainer");
+    if (!container) return;
+
+    const users = getRegisteredUsers();
+    if (users.length === 0) {
+        container.innerHTML = `<div class="userRowItem"><span style="color:#94a3b8;">Belum ada akun terdaftar.</span></div>`;
+        return;
+    }
+
+    container.innerHTML = users.map(user => {
+        const uname = sanitizeUsername(user.username || "");
+        const isVip = user.tier === "vip";
+        const tierText = isVip ? "VIP Unlimited (∞)" : "Member";
+        const tierClass = isVip ? "vip" : "member";
+        const joined = formatJoinedDate(user.createdAt);
+
+        return `
+            <div class="userRowItem">
+                <div class="userRowMeta">
+                    <div class="userRowTitle">
+                        <strong>@${escapeHTML(uname)}</strong>
+                        <span class="tierPill ${tierClass}">${escapeHTML(tierText)}</span>
+                    </div>
+                    <span class="userRowSub">Dibuat: ${escapeHTML(joined)}</span>
+                </div>
+                <div class="userRowActions">
+                    <button type="button" class="toggleTierBtn" onclick="toggleUserTier('${escapeAttribute(uname)}')">
+                        ${isVip ? "Jadikan Member" : "Jadikan VIP"}
+                    </button>
+                    <button type="button" class="delUserBtn" onclick="deleteRegisteredUser('${escapeAttribute(uname)}')">Hapus</button>
+                </div>
+            </div>
+        `;
+    }).join("");
+}
+
+function toggleUserTier(username) {
+    const acc = getAccountState();
+    if (acc.tier !== "admin") return;
+
+    const target = String(username || "").toLowerCase();
+    const users = getRegisteredUsers();
+    let updatedTier = "member";
+
+    const nextUsers = users.map(u => {
+        if (String(u.username || "").toLowerCase() === target) {
+            updatedTier = u.tier === "vip" ? "member" : "vip";
+            return { ...u, tier: updatedTier };
+        }
+        return u;
+    });
+
+    saveRegisteredUsers(nextUsers);
+
+    if (acc.username && acc.username.toLowerCase() === target && acc.tier !== "admin") {
+        saveAccountState({ username: acc.username, tier: updatedTier });
+    }
+
+    renderRegisteredUsersList();
+    renderAccountAndQuotaUI();
+    showToast(`Paket @${username} diubah ke ${updatedTier === "vip" ? "VIP Unlimited" : "Member"}`, "success");
+}
+
+function deleteRegisteredUser(username) {
+    const acc = getAccountState();
+    if (acc.tier !== "admin") return;
+
+    const target = String(username || "").toLowerCase();
+    const nextUsers = getRegisteredUsers().filter(u => String(u.username || "").toLowerCase() !== target);
+    saveRegisteredUsers(nextUsers);
+
+    if (acc.username && acc.username.toLowerCase() === target && acc.tier !== "admin") {
+        saveAccountState({ username: "", tier: "guest" });
+    }
+
+    renderRegisteredUsersList();
+    renderAccountAndQuotaUI();
+    showToast(`Akun @${username} dihapus`, "success");
 }
 
 const TIKTOK_API_ENDPOINTS = [

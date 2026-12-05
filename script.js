@@ -86,9 +86,7 @@ window.addEventListener("load", () => {
     setTimeout(finishVaultSplashNow, 5200);
 });
 
-// --- KONFIGURASI AKUN, LOGIN/REGISTER POJOK WEB, VIP UNLIMITED, ADMIN & BATASAN SERVER ---
-const ADMIN_PASSCODE = "YANZADMIN2026";
-
+// --- KONFIGURASI AKUN, VIP UNLIMITED, ADMIN & BATASAN SERVER ---
 const DEFAULT_SERVER_CONFIG = {
     guestQuota: 15,
     memberQuota: 40,
@@ -100,7 +98,6 @@ const DEFAULT_SERVER_CONFIG = {
 
 const STORAGE_KEYS = {
     session: "yanzdl_session_v1",
-    users: "yanzdl_registered_users_v1",
     quota: "yanzdl_quota_v2",
     config: "yanzdl_server_config_v1",
     banned: "yanzdl_banned_users_v1"
@@ -115,25 +112,6 @@ function getTodayKey() {
 
 function sanitizeUsername(raw) {
     return String(raw || "").trim().replace(/^@+/, "").replace(/[^a-zA-Z0-9._-]/g, "").slice(0, 24);
-}
-
-function getRegisteredUsers() {
-    try {
-        const raw = localStorage.getItem(STORAGE_KEYS.users);
-        if (!raw) return [];
-        const parsed = JSON.parse(raw);
-        return Array.isArray(parsed) ? parsed : [];
-    } catch {
-        return [];
-    }
-}
-
-function saveRegisteredUsers(users) {
-    try {
-        localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(users));
-    } catch {
-        // Abaikan error storage
-    }
 }
 
 function getServerConfig() {
@@ -162,9 +140,7 @@ function saveServerConfig(cfg) {
             cooldownSec: Math.round(cfg.cooldownMs / 1000),
             maxBatchPhotos: cfg.maxBatchPhotos
         }));
-    } catch {
-        // Abaikan error storage
-    }
+    } catch {}
 }
 
 function getBannedUsers() {
@@ -181,9 +157,7 @@ function getBannedUsers() {
 function saveBannedUsers(list) {
     try {
         localStorage.setItem(STORAGE_KEYS.banned, JSON.stringify(list));
-    } catch {
-        // Abaikan error storage
-    }
+    } catch {}
 }
 
 function findBanEntry(username) {
@@ -209,9 +183,7 @@ function getAccountState() {
 function saveAccountState(account) {
     try {
         localStorage.setItem(STORAGE_KEYS.session, JSON.stringify(account));
-    } catch {
-        // Abaikan error storage
-    }
+    } catch {}
 }
 
 function getQuotaState() {
@@ -232,9 +204,7 @@ function getQuotaState() {
 function saveQuotaState(quota) {
     try {
         localStorage.setItem(STORAGE_KEYS.quota, JSON.stringify(quota));
-    } catch {
-        // Abaikan error storage
-    }
+    } catch {}
 }
 
 function isUnlimitedTier(tier) {
@@ -272,12 +242,11 @@ function renderAccountAndQuotaUI() {
     const cooldownSec = Math.round(getActiveCooldownMs() / 1000);
     const banEntry = acc.username ? findBanEntry(acc.username) : null;
 
-    const cornerBtn = document.getElementById("cornerAuthBtn");
-    const loggedOutView = document.getElementById("cornerLoggedOutView");
-    const loggedInView = document.getElementById("cornerLoggedInView");
-    const sessionUserEl = document.getElementById("cornerSessionUser");
-    const sessionMetaEl = document.getElementById("cornerSessionMeta");
-    const cornerAdminBtn = document.getElementById("cornerAdminBtn");
+    const loginLink = document.getElementById("loginNavLink");
+    const regLink = document.getElementById("registerNavLink");
+    const userBadge = document.getElementById("userBadge");
+    const logoutBtn = document.getElementById("logoutNavBtn");
+    const adminBtn = document.getElementById("adminNavBtn");
 
     const userLabel = document.getElementById("quotaUserLabel");
     const remainLabel = document.getElementById("quotaRemainLabel");
@@ -290,35 +259,16 @@ function renderAccountAndQuotaUI() {
         admin: "Admin"
     };
     const tierBadge = tierLabelMap[acc.tier] || "Tamu";
+    const isLoggedIn = Boolean(acc.username);
 
-    if (cornerBtn) {
-        if (acc.username) {
-            cornerBtn.textContent = `👤 @${acc.username}`;
-            cornerBtn.classList.add("active-user");
-        } else {
-            cornerBtn.textContent = "🔐 Login / Register";
-            cornerBtn.classList.remove("active-user");
-        }
+    if (loginLink) loginLink.style.display = isLoggedIn ? "none" : "inline-flex";
+    if (regLink) regLink.style.display = isLoggedIn ? "none" : "inline-flex";
+    if (userBadge) {
+        userBadge.style.display = isLoggedIn ? "inline-flex" : "none";
+        userBadge.textContent = isLoggedIn ? `👤 @${acc.username} • ${tierBadge}` : "";
     }
-
-    if (loggedOutView && loggedInView) {
-        if (acc.username) {
-            loggedOutView.style.display = "none";
-            loggedInView.style.display = "block";
-            if (sessionUserEl) sessionUserEl.textContent = `@${acc.username}`;
-            if (sessionMetaEl) {
-                sessionMetaEl.textContent = banEntry
-                    ? `Status: TERBANNED (${banEntry.reason || "Spam"})`
-                    : `Paket: ${tierBadge} • ${limit === Infinity ? "Unlimited (∞)" : `${Math.max(0, limit - quota.used)}/${limit} kuota`}`;
-            }
-            if (cornerAdminBtn) {
-                cornerAdminBtn.style.display = acc.tier === "admin" ? "block" : "none";
-            }
-        } else {
-            loggedOutView.style.display = "block";
-            loggedInView.style.display = "none";
-        }
-    }
+    if (logoutBtn) logoutBtn.style.display = isLoggedIn ? "inline-flex" : "none";
+    if (adminBtn) adminBtn.style.display = acc.tier === "admin" ? "inline-flex" : "none";
 
     if (userLabel) {
         userLabel.textContent = `Akun: ${acc.username ? `@${acc.username} (${tierBadge})` : "Tamu"}`;
@@ -338,159 +288,10 @@ function renderAccountAndQuotaUI() {
     }
 }
 
-function toggleCornerAuthMenu(event) {
-    if (event) event.stopPropagation();
-    const popover = document.getElementById("cornerAuthPopover");
-    const btn = document.getElementById("cornerAuthBtn");
-    if (!popover) return;
-    const willOpen = !popover.classList.contains("open");
-    popover.classList.toggle("open", willOpen);
-    if (btn) btn.setAttribute("aria-expanded", String(willOpen));
-}
-
-function closeCornerAuthMenu() {
-    const popover = document.getElementById("cornerAuthPopover");
-    const btn = document.getElementById("cornerAuthBtn");
-    if (popover) popover.classList.remove("open");
-    if (btn) btn.setAttribute("aria-expanded", "false");
-}
-
-function switchAuthTab(mode) {
-    const tabLogin = document.getElementById("tabLoginBtn");
-    const tabReg = document.getElementById("tabRegisterBtn");
-    const loginForm = document.getElementById("cornerLoginForm");
-    const regForm = document.getElementById("cornerRegisterForm");
-    const isReg = mode === "register";
-
-    if (tabLogin) tabLogin.classList.toggle("active", !isReg);
-    if (tabReg) tabReg.classList.toggle("active", isReg);
-    if (loginForm) loginForm.style.display = isReg ? "none" : "flex";
-    if (regForm) regForm.style.display = isReg ? "flex" : "none";
-}
-
-function switchToLoginForm() {
-    const loggedOutView = document.getElementById("cornerLoggedOutView");
-    const loggedInView = document.getElementById("cornerLoggedInView");
-    if (loggedOutView) loggedOutView.style.display = "block";
-    if (loggedInView) loggedInView.style.display = "none";
-    switchAuthTab("login");
-}
-
-function handleCornerRegister(event) {
-    event.preventDefault();
-    const userEl = document.getElementById("regUsername");
-    const passEl = document.getElementById("regPassword");
-    const tierEl = document.getElementById("regTier");
-    if (!userEl || !passEl || !tierEl) return;
-
-    const username = sanitizeUsername(userEl.value);
-    const password = passEl.value.trim();
-    const tier = tierEl.value === "vip" ? "vip" : "member";
-
-    if (username.length < 2) {
-        showToast("Username minimal 2 karakter", "progress");
-        return;
-    }
-    if (password.length < 4) {
-        showToast("Sandi minimal 4 karakter", "progress");
-        return;
-    }
-
-    const users = getRegisteredUsers();
-    const exists = users.some(u => String(u.username || "").toLowerCase() === username.toLowerCase());
-    if (exists) {
-        showToast("Username sudah terdaftar, silakan Login", "progress");
-        switchAuthTab("login");
-        const loginUserEl = document.getElementById("loginUsername");
-        if (loginUserEl) loginUserEl.value = username;
-        return;
-    }
-
-    users.push({
-        username,
-        password,
-        tier,
-        createdAt: new Date().toISOString()
-    });
-    saveRegisteredUsers(users);
-    saveAccountState({ username, tier });
-
-    userEl.value = "";
-    passEl.value = "";
-    renderAccountAndQuotaUI();
-    closeCornerAuthMenu();
-
-    const banEntry = findBanEntry(username);
-    if (banEntry) {
-        showError(`Akun @${username} terdaftar namun terkena ban: ${banEntry.reason || "Spam"}.`);
-        return;
-    }
-    clearError();
-    showToast(tier === "vip" ? `Akun VIP Unlimited @${username} aktif` : `Akun @${username} terdaftar & masuk`, "success");
-}
-
-function handleCornerLogin(event) {
-    event.preventDefault();
-    const userEl = document.getElementById("loginUsername");
-    const passEl = document.getElementById("loginPassword");
-    if (!userEl || !passEl) return;
-
-    const username = sanitizeUsername(userEl.value);
-    const password = passEl.value.trim();
-
-    if (username.length < 2 || !password) {
-        showToast("Lengkapi username dan sandi", "progress");
-        return;
-    }
-
-    // Cek login Admin dengan kode akses admin
-    if (password === ADMIN_PASSCODE) {
-        saveAccountState({ username, tier: "admin" });
-        passEl.value = "";
-        renderAccountAndQuotaUI();
-        closeCornerAuthMenu();
-        clearError();
-        showToast(`Masuk sebagai Admin (@${username})`, "success");
-        return;
-    }
-
-    const users = getRegisteredUsers();
-    const matched = users.find(
-        u => String(u.username || "").toLowerCase() === username.toLowerCase() && u.password === password
-    );
-
-    if (!matched) {
-        showToast("Username atau sandi tidak cocok", "progress");
-        return;
-    }
-
-    const tier = matched.tier === "vip" ? "vip" : "member";
-    saveAccountState({ username: matched.username, tier });
-    passEl.value = "";
-    renderAccountAndQuotaUI();
-    closeCornerAuthMenu();
-
-    const banEntry = findBanEntry(matched.username);
-    if (banEntry) {
-        showError(`Akun @${matched.username} sedang diblokir (ban) oleh admin: ${banEntry.reason || "Spam"}.`);
-        showToast(`Akun @${matched.username} terbanned`, "progress");
-        return;
-    }
-
-    clearError();
-    showToast(tier === "vip" ? `Masuk VIP Unlimited (@${matched.username})` : `Selamat datang, @${matched.username}`, "success");
-}
-
 function logoutAccount() {
     saveAccountState({ username: "", tier: "guest" });
     renderAccountAndQuotaUI();
-    closeCornerAuthMenu();
     showToast("Keluar ke mode Tamu", "progress");
-}
-
-function openAdminFromCorner() {
-    closeCornerAuthMenu();
-    openAdminModal();
 }
 
 // --- FUNGSI PANEL ADMIN (BATASAN & BAN AKUN) ---
@@ -981,7 +782,7 @@ async function processURL() {
     const quota = getQuotaState();
     const dailyLimit = getDailyLimit();
     if (!sessionMediaCache.has(url) && dailyLimit !== Infinity && quota.used >= dailyLimit) {
-        showError(`Kuota cek harian Anda (${dailyLimit}x/hari) sudah habis. Register/Login VIP Unlimited atau tunggu reset besok.`);
+        showError(`Kuota cek harian Anda (${dailyLimit}x/hari) sudah habis. Daftar/Login VIP Unlimited atau tunggu reset besok.`);
         return;
     }
 
@@ -1282,7 +1083,6 @@ document.addEventListener("DOMContentLoaded", () => {
     const urlInput = document.getElementById("urlInput");
     const modal = document.getElementById("modal");
     const adminModal = document.getElementById("adminModal");
-    const cornerPopover = document.getElementById("cornerAuthPopover");
 
     if (urlInput) {
         urlInput.addEventListener("keydown", function (event) {
@@ -1291,15 +1091,6 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         });
     }
-
-    document.addEventListener("click", function (event) {
-        if (cornerPopover && cornerPopover.classList.contains("open")) {
-            const clickedInsideCorner = event.target.closest("#cornerAuthWrap");
-            if (!clickedInsideCorner) {
-                closeCornerAuthMenu();
-            }
-        }
-    });
 
     if (modal) {
         modal.addEventListener("click", function (event) {

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0b0f19">
+<title>Login — YanzDL</title>
+<link rel="stylesheet" href="auth.css">
+</head>
+<body>
+<main class="authShell">
+    <a class="backLink" href="index.html">← Kembali ke YanzDL</a>
+    <div class="authCard">
+        <div class="logo">Yanz<span>DL</span></div>
+        <h1>Masuk Akun</h1>
+        <p class="authDesc">Masuk untuk memakai kuota akun terdaftar, paket VIP Unlimited, atau panel Admin.</p>
+
+        <form id="loginPageForm" class="authForm" onsubmit="handleLoginSubmit(event)">
+            <label for="loginUsername">Username</label>
+            <input id="loginUsername" type="text" placeholder="Masukkan username (tanpa @)" maxlength="24" required>
+
+            <label for="loginPassword">Sandi / Kode Akses</label>
+            <input id="loginPassword" type="password" placeholder="Sandi akun atau kode admin" maxlength="40" required>
+
+            <button type="submit" class="submitBtn">Masuk Sekarang</button>
+        </form>
+
+        <div class="authMsg" id="authMsg" role="alert"></div>
+
+        <p class="switchText">
+            Belum punya akun? <a href="register.html">Daftar di sini</a>
+        </p>
+    </div>
+</main>
+<script src="auth.js" defer></script>
+</body>
+</html>
